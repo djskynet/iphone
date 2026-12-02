@@ -914,14 +914,19 @@ svg.leaflet-image-layer.leaflet-interactive path {
     <div class="login-or">— oder Daten eintragen —</div>
 
     <label class="login-label">🔑 Aktivierungscode</label>
-    <input type="text" id="loginCode" class="login-inp" placeholder="z.B. FA-001" autocomplete="off" autocorrect="off" spellcheck="false"
+    <input type="text" id="loginCode" class="login-inp" placeholder="z.B. DL-5691-X" autocomplete="off" autocorrect="off" spellcheck="false"
       onfocus="setTimeout(()=>this.scrollIntoView({behavior:'smooth',block:'center'}),250)"
       onkeydown="if(event.key==='Enter')doLogin()">
 
-    <label class="login-label">🌐 Server-Adresse (IP vom PC)</label>
-    <input type="text" id="loginSrv" class="login-srv-inp" placeholder="http://192.168.178.36:8765"
-      value="" onfocus="setTimeout(()=>this.scrollIntoView({behavior:'smooth',block:'center'}),250)"
-      onkeydown="if(event.key==='Enter')doLogin()">
+    <div id="loginSrvWrap" style="display:none;">
+      <label class="login-label">🌐 Server-Adresse (optional, nur für lokales WLAN)</label>
+      <input type="text" id="loginSrv" class="login-srv-inp" placeholder="http://192.168.178.36:8765"
+        value="" onfocus="setTimeout(()=>this.scrollIntoView({behavior:'smooth',block:'center'}),250)"
+        onkeydown="if(event.key==='Enter')doLogin()">
+    </div>
+    <div id="loginSrvToggle" style="text-align:right; margin:-2px 0 10px;">
+      <a href="#" onclick="var w=document.getElementById('loginSrvWrap');w.style.display=w.style.display==='none'?'block':'none';return false;" style="font-size:11px;color:var(--muted);text-decoration:none;">⚙ Lokale PC-IP (optional)</a>
+    </div>
 
     <button class="login-qr-btn" id="loginBtn" onclick="doLogin()">🔓 Einloggen &amp; Tour laden</button>
     <div class="login-err" id="loginErr"></div>
@@ -1371,13 +1376,17 @@ let _updateCheckedThisSession = false;
 
 // ── LOGIN ──
 async function doLogin() {
-  const code = document.getElementById('loginCode').value.trim();
-  const srv  = document.getElementById('loginSrv').value.trim().replace(/\/$/, '');
+  const code = (document.getElementById('loginCode').value || '').replace(/\s+/g, '').trim();
+  const srv  = (document.getElementById('loginSrv').value || '').trim().replace(/\/$/, '');
   const btn  = document.getElementById('loginBtn');
   const err  = document.getElementById('loginErr');
   err.textContent = '';
 
   if (!code) { err.textContent = '⚠ Bitte Aktivierungscode eingeben.'; return; }
+  if (!supabaseUrl || !supabaseKey) {
+    supabaseUrl = DEFAULT_SB_URL;
+    supabaseKey = DEFAULT_SB_KEY;
+  }
   if (!srv && !hasSupabase())  { err.textContent = '⚠ Bitte Server-Adresse eingeben (z.B. http://192.168.1.100:8765).'; return; }
 
   btn.disabled = true;
@@ -1385,15 +1394,31 @@ async function doLogin() {
 
   try {
     if (hasSupabase()) {
-      const rF = await sbFetch(`fahrer?aktivierungscode=ilike.${encodeURIComponent(code)}&aktiv=eq.true&limit=1`);
+      let rF;
+      try {
+        rF = await sbFetch(`fahrer?aktivierungscode=ilike.${encodeURIComponent(code)}&limit=1`);
+      } catch (sbErr) {
+        if (supabaseUrl !== DEFAULT_SB_URL || supabaseKey !== DEFAULT_SB_KEY) {
+          setSupabaseConfig(DEFAULT_SB_URL, DEFAULT_SB_KEY);
+          rF = await sbFetch(`fahrer?aktivierungscode=ilike.${encodeURIComponent(code)}&limit=1`);
+        } else {
+          throw sbErr;
+        }
+      }
       const fRows = await rF.json();
       if (!fRows || !fRows.length) {
-        err.textContent = '❌ Ungültiger Aktivierungscode.';
+        err.textContent = '❌ Ungültiger Aktivierungscode (' + code + ').';
         btn.disabled = false;
         btn.textContent = '🔓 Einloggen & Tour laden';
         return;
       }
       const f = fRows[0];
+      if (f.aktiv === false) {
+        err.textContent = '❌ Fahrer-Konto ist deaktiviert.';
+        btn.disabled = false;
+        btn.textContent = '🔓 Einloggen & Tour laden';
+        return;
+      }
       currentUser = { id: f.id, name: f.name, code: f.aktivierungscode || code };
       localStorage.setItem('glm_user', JSON.stringify(currentUser));
       const t = await sbLoadTour();
@@ -1449,7 +1474,9 @@ async function doLogin() {
     if (outboxQueue.length) syncAll();
 
   } catch (e) {
-    err.textContent = '❌ Keine Verbindung zum Server. IP-Adresse korrekt?';
+    err.textContent = hasSupabase()
+      ? ('❌ Anmeldung fehlgeschlagen: ' + (e && e.message ? e.message : 'Bitte Internetverbindung prüfen.'))
+      : '❌ Keine Verbindung zum Server. IP-Adresse korrekt?';
   }
   btn.disabled = false;
   btn.textContent = '🔓 Einloggen & Tour laden';
