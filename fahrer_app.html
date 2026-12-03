@@ -896,7 +896,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
 
   /* ── MODAL ── */
   .modal-bg { position: fixed; inset: 0; background: rgba(15,23,42,0.65); z-index: 200; display: none; align-items: center; justify-content: center; padding: 16px; }
-  .modal-bg.open { display: flex; }
+  .modal-bg.open, .modal-bg.show { display: flex; }
   .modal { background: #fff; border-radius: 16px; width: 100%; max-width: 460px; padding: 16px; max-height: 90vh; overflow-y: auto; }
   #qrVideo { width: 100%; border-radius: 10px; background: #000; max-height: 240px; object-fit: cover; }
 </style>
@@ -1356,6 +1356,17 @@ let _updateCheckedThisSession = false;
   const savedSrv = serverUrl || localServerUrl || '';
   if (savedSrv) document.getElementById('loginSrv').value = savedSrv;
 
+  const urlParams = new URLSearchParams(window.location.search);
+  const qrCodeParam = (urlParams.get('code') || '').replace(/\s+/g, '').trim();
+  if (qrCodeParam) {
+    try { window.history.replaceState({}, '', window.location.pathname); } catch(e) {}
+    if (!currentUser || (currentUser.code || '').toUpperCase() !== qrCodeParam.toUpperCase()) {
+      document.getElementById('loginCode').value = qrCodeParam;
+      setTimeout(() => doLogin(), 80);
+      return;
+    }
+  }
+
   dbgLog(`App init: user=${currentUser ? currentUser.name + '(#' + currentUser.id + ')' : 'null'}, tour=${tourData ? tourData.id : 'null'}, hasSupabase=${hasSupabase()}`);
   if (currentUser && tourData) {
     // Bereits eingeloggt – sofort Verbindung prüfen
@@ -1806,11 +1817,11 @@ function openMapsChooser(idx) {
     infoEl.innerHTML = `<strong>${esc(s.k || 'Stopp')}</strong><br>${esc(s.adr || '')}<br><span style="color:var(--blue);font-weight:700;">🎯 ${coordTxt}</span>`;
   }
   const m = document.getElementById('mapsModal');
-  if (m) m.classList.add('show');
+  if (m) m.classList.add('open');
 }
 function closeMapsModal() {
   const m = document.getElementById('mapsModal');
-  if (m) m.classList.remove('show');
+  if (m) m.classList.remove('open');
 }
 function launchSelectedMaps(provider) {
   const s = _mapsTargetStop;
@@ -3596,23 +3607,37 @@ function openQrModal() {
     return;
   }
   document.getElementById('qrModal').classList.add('open');
-  setTimeout(() => startCameraScan(), 150);
+  startCameraScan();
 }
 function closeQrModal() { stopCameraScan(); document.getElementById('qrModal').classList.remove('open'); }
 
 async function startCameraScan() {
   const video = document.getElementById('qrVideo');
   const st = document.getElementById('qrCamStatus');
+  stopCameraScan();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    st.textContent = 'Kamera-Stream in diesem Browser nicht verfügbar – bitte Foto-Upload nutzen.';
+    return;
+  }
   try {
-    camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    st.textContent = '⏳ Kamera wird gestartet...';
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+    } catch (e1) {
+      camStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    }
+    video.setAttribute('playsinline', 'true');
+    video.setAttribute('autoplay', 'true');
+    video.muted = true;
     video.srcObject = camStream;
     video.style.display = 'block';
+    await video.play().catch(() => {});
     st.textContent = 'Kamera aktiv – QR-Code vor die Linse halten...';
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
     const detector = ('BarcodeDetector' in window) ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
     camTimer = setInterval(async () => {
-      if (video.readyState !== video.HAVE_ENOUGH_DATA) return;
+      if (video.readyState < 2 || !video.videoWidth) return;
       if (detector) {
         try { const codes = await detector.detect(video); if (codes.length) { importQrText(codes[0].rawValue); return; } } catch(e) {}
       }
@@ -3620,12 +3645,12 @@ async function startCameraScan() {
         canvas.width = video.videoWidth; canvas.height = video.videoHeight;
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const code = jsQR(imgData.data, imgData.width, imgData.height);
+        const code = jsQR(imgData.data, imgData.width, imgData.height, { inversionAttempts: 'dontInvert' });
         if (code && code.data) importQrText(code.data);
       }
     }, 300);
   } catch (err) {
-    st.textContent = 'Kamera nicht verfügbar: ' + err.message;
+    st.textContent = 'Kamera-Zugriff blockiert (' + (err.message || err) + ') – bitte unten "QR-Foto aufnehmen" nutzen.';
   }
 }
 
@@ -3659,10 +3684,23 @@ async function importQrText(raw) {
     const txt = raw.trim();
     if (/^https?:\/\//i.test(txt)) {
       const u = new URL(txt);
+      const urlCode = (u.searchParams.get('code') || '').replace(/\s+/g, '').trim();
+      if (urlCode) {
+        document.getElementById('loginCode').value = urlCode;
+        closeQrModal();
+        doLogin();
+        return;
+      }
       serverUrl = u.origin;
       localStorage.setItem('glm_srv', serverUrl);
       closeQrModal();
       alert(`✅ Server-Adresse "${serverUrl}" übernommen! Bitte jetzt Fahrer-QR-Code scannen oder einloggen.`);
+      return;
+    }
+    if (!txt.startsWith('{')) {
+      document.getElementById('loginCode').value = txt;
+      closeQrModal();
+      doLogin();
       return;
     }
     const obj = JSON.parse(txt);
