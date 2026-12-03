@@ -1757,16 +1757,21 @@ function showAppNotification(title, body, openTab = null) {
       if (typeof AndroidApp.playSound === 'function') AndroidApp.playSound();
       if (typeof AndroidApp.vibrate === 'function') AndroidApp.vibrate();
       if (typeof AndroidApp.showNotification === 'function') AndroidApp.showNotification(title, body);
-    } else if (window.AudioContext || window.webkitAudioContext) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      const ctx = new AC();
-      const osc = ctx.createOscillator();
-      const g = ctx.createGain();
-      osc.type = 'sine'; osc.frequency.value = 880;
-      g.gain.setValueAtTime(0.15, ctx.currentTime);
-      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
-      osc.connect(g); g.connect(ctx.destination);
-      osc.start(); osc.stop(ctx.currentTime + 0.25);
+    } else {
+      if ('Notification' in window && Notification.permission === 'granted') {
+        try { new Notification(title, { body }); } catch(ne) {}
+      }
+      if (window.AudioContext || window.webkitAudioContext) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AC();
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine'; osc.frequency.value = 880;
+        g.gain.setValueAtTime(0.15, ctx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+        osc.connect(g); g.connect(ctx.destination);
+        osc.start(); osc.stop(ctx.currentTime + 0.25);
+      }
     }
   } catch (e) {}
 }
@@ -1917,7 +1922,7 @@ function renderAll() {
 
   document.getElementById('stopsEmpty').style.display = 'none';
   document.getElementById('stopsMapCard').style.display = 'block';
-  document.getElementById('hdrTourName').textContent = `${tourData.name || 'Tour'} (${tourData.code || ''})`;
+  document.getElementById('hdrTourName').textContent = `${tourData.name || 'Tour'}`;
   document.getElementById('hdrSub').textContent = `👤 ${tourData.drv || currentUser?.name || '–'}  •  🚚 ${tourData.fz || '–'} ${tourData.kz ? '('+tourData.kz+')' : ''}`;
 
   const stopps = tourData.stopps || [];
@@ -2006,7 +2011,7 @@ function renderAll() {
   // Tour-Details
   const doneCount2 = doneCount;
   document.getElementById('tourDetailsBox').innerHTML = `
-    <div><strong>Tour:</strong> ${esc(tourData.name)} (${esc(tourData.code)})</div>
+    <div><strong>Tour:</strong> ${esc(tourData.name)}</div>
     <div><strong>Datum:</strong> ${esc(tourData.datum || '–')}</div>
     <div><strong>Fahrer:</strong> ${esc(tourData.drv || currentUser?.name || '–')}</div>
     <div><strong>Fahrzeug:</strong> ${esc(tourData.fz || '–')} ${tourData.kz ? '('+esc(tourData.kz)+')' : ''}</div>
