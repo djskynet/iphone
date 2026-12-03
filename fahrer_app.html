@@ -3769,57 +3769,38 @@ function esc(s) { return String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<
 
 async function checkAppUpdate(manual = false) {
   const lbl = document.getElementById('appUpdateStatus');
+  if (!window.AndroidApp) {
+    if (lbl) lbl.textContent = '🌐 Web-App (iPhone/Browser) – lädt immer aktuell von GitHub.';
+    if (manual) window.location.reload(true);
+    return;
+  }
   let localCode = 1;
   try {
-    if (window.AndroidApp && typeof AndroidApp.getAppVersionCode === 'function') {
+    if (typeof AndroidApp.getAppVersionCode === 'function') {
       localCode = Number(AndroidApp.getAppVersionCode()) || 1;
     }
   } catch (e) {}
   if (lbl) lbl.textContent = `Installierte VersionCode: ${localCode}`;
-  if (!hasSupabase() && !serverUrl && !localServerUrl) {
-    if (manual) alert('Bitte zuerst per QR-Code mit dem PC verbinden.');
-    return;
-  }
+  const DEFAULT_GH_APK = 'https://github.com/djskynet/android/raw/main/Fahrer-App-Debug.apk';
   try {
-    let info = null;
-    let dlBase = localServerUrl || serverUrl || '';
+    let remoteCode = localCode;
+    let remoteName = String(localCode);
+    let apkUrl = DEFAULT_GH_APK;
     if (hasSupabase()) {
-      const r = await sbFetch('app_config?schluessel=in.(app_version_code,app_version_name,app_local_url,app_srv_url)');
+      const r = await sbFetch('app_config?schluessel=in.(app_version_code,app_version_name,github_android_url,custom_apk_url)');
       const rows = await r.json();
       const cfg = {};
       (rows || []).forEach(x => { cfg[x.schluessel] = x.wert; });
-      if (cfg.app_local_url) {
-        localServerUrl = cfg.app_local_url.replace(/\/+$/, '');
-        localStorage.setItem('glm_local_srv', localServerUrl);
-      }
-      if (cfg.app_srv_url) {
-        serverUrl = cfg.app_srv_url.replace(/\/+$/, '');
-        localStorage.setItem('glm_srv', serverUrl);
-      }
-      dlBase = localServerUrl || serverUrl || '';
-      if (cfg.app_version_code) {
-        info = {
-          versionCode: Number(cfg.app_version_code),
-          versionName: cfg.app_version_name || cfg.app_version_code,
-          apk_url: '/apk'
-        };
+      if (cfg.app_version_code) remoteCode = Number(cfg.app_version_code) || localCode;
+      if (cfg.app_version_name) remoteName = cfg.app_version_name;
+      if (cfg.github_android_url || cfg.custom_apk_url) {
+        apkUrl = (cfg.github_android_url || cfg.custom_apk_url).trim();
       }
     }
-    if (!info && (serverUrl || localServerUrl)) {
-      const { res: r, base } = await apiFetch('/api/app-version');
-      if (r.ok) {
-        info = await r.json();
-        dlBase = base;
-      }
-    }
-    if (!info) { if (manual) alert('Update-Prüfung fehlgeschlagen.'); return; }
-    const remoteCode = Number(info.versionCode || 1);
     if (remoteCode > localCode) {
-      if (lbl) lbl.textContent = `🆕 Update v${info.versionName || remoteCode} verfügbar (aktuell: ${localCode})!`;
-      if (confirm(`🆕 Neue App-Version v${info.versionName || remoteCode} verfügbar!\n\nJetzt direkt aktualisieren? (Alle Daten bleiben erhalten.)`)) {
-        if (!dlBase) { alert('Bitte im WLAN mit der Zentrale verbinden oder QR-Code scannen.'); return; }
-        const apkUrl = `${dlBase}${info.apk_url || '/apk'}`;
-        if (window.AndroidApp && typeof AndroidApp.installApkUpdate === 'function') {
+      if (lbl) lbl.textContent = `🆕 Update v${remoteName} verfügbar (aktuell: ${localCode})!`;
+      if (confirm(`🆕 Neue App-Version v${remoteName} verfügbar!\n\nJetzt direkt von GitHub aktualisieren? (Alle Daten bleiben erhalten.)`)) {
+        if (typeof AndroidApp.installApkUpdate === 'function') {
           AndroidApp.installApkUpdate(apkUrl);
         } else {
           window.open(apkUrl, '_blank');
@@ -3830,7 +3811,7 @@ async function checkAppUpdate(manual = false) {
       if (manual) alert('✅ Du nutzt bereits die neueste App-Version!');
     }
   } catch (e) {
-    if (manual) alert('Server nicht erreichbar für Update-Check.');
+    if (manual) alert('❌ Update-Prüfung fehlgeschlagen: ' + (e.message || e));
   }
 }
 
