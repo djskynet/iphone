@@ -1301,10 +1301,40 @@ window.addEventListener('error', e => dbgLog(`JS-ERROR: ${e.message} (${e.filena
 window.addEventListener('unhandledrejection', e => dbgLog(`PROMISE-ERR: ${e.reason && e.reason.message ? e.reason.message : e.reason}`, 'ERR'));
 
 // ── STATE ──
+function saveUserPersist(u) {
+  try {
+    const raw = JSON.stringify(u);
+    localStorage.setItem('glm_user', raw);
+    document.cookie = 'glm_user_v1=' + encodeURIComponent(raw) + '; max-age=31536000; path=/; SameSite=Lax';
+    if (u && u.code) {
+      try { window.history.replaceState({}, '', window.location.pathname + '#code=' + encodeURIComponent(u.code)); } catch(e) {}
+    }
+  } catch (e) {}
+}
+function loadUserPersist() {
+  try {
+    const ls = localStorage.getItem('glm_user');
+    if (ls) return JSON.parse(ls);
+  } catch (e) {}
+  try {
+    const m = document.cookie.match(/(?:^|;\s*)glm_user_v1=([^;]+)/);
+    if (m && m[1]) {
+      const u = JSON.parse(decodeURIComponent(m[1]));
+      try { localStorage.setItem('glm_user', JSON.stringify(u)); } catch(e) {}
+      return u;
+    }
+  } catch (e) {}
+  return null;
+}
+function clearUserPersist() {
+  try { localStorage.removeItem('glm_user'); } catch(e) {}
+  try { document.cookie = 'glm_user_v1=; max-age=0; path=/; SameSite=Lax'; } catch(e) {}
+  try { window.history.replaceState({}, '', window.location.pathname); } catch(e) {}
+}
 let tourData    = JSON.parse(localStorage.getItem('glm_tour')    || 'null');
 let chatMsgs    = JSON.parse(localStorage.getItem('glm_chat')    || '[]');
 let outboxQueue = JSON.parse(localStorage.getItem('glm_outbox')  || '[]');
-let currentUser = JSON.parse(localStorage.getItem('glm_user')    || 'null');
+let currentUser = loadUserPersist();
 const DEFAULT_SB_URL = 'https://kkocscvlqopnwuifogep.supabase.co';
 const DEFAULT_SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imtrb2NzY3ZscW9wbnd1aWZvZ2VwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYwMDM0MzgsImV4cCI6MjExMTU3OTQzOH0.48AwYRM1lJmDC2ekvaQSBPjzTFhhGNuk3CIcQbd83CU';
 let serverUrl   = localStorage.getItem('glm_srv') || '';
@@ -1357,9 +1387,10 @@ let _updateCheckedThisSession = false;
   if (savedSrv) document.getElementById('loginSrv').value = savedSrv;
 
   const urlParams = new URLSearchParams(window.location.search);
-  const qrCodeParam = (urlParams.get('code') || '').replace(/\s+/g, '').trim();
+  const hashMatch = (window.location.hash || '').match(/code=([^&]+)/i);
+  const qrCodeParam = (urlParams.get('code') || (hashMatch ? decodeURIComponent(hashMatch[1]) : '') || '').replace(/\s+/g, '').trim();
   if (qrCodeParam) {
-    try { window.history.replaceState({}, '', window.location.pathname); } catch(e) {}
+    try { window.history.replaceState({}, '', window.location.pathname + '#code=' + encodeURIComponent(qrCodeParam)); } catch(e) {}
     if (!currentUser || (currentUser.code || '').toUpperCase() !== qrCodeParam.toUpperCase()) {
       document.getElementById('loginCode').value = qrCodeParam;
       setTimeout(() => doLogin(), 80);
@@ -1376,6 +1407,7 @@ let _updateCheckedThisSession = false;
     syncAll();
   } else if (currentUser && !tourData) {
     showApp();
+    renderAll();
     tryLoadTourFromServer();
   } else if (tourData) {
     showApp();
@@ -1431,7 +1463,7 @@ async function doLogin() {
         return;
       }
       currentUser = { id: f.id, name: f.name, code: f.aktivierungscode || code };
-      localStorage.setItem('glm_user', JSON.stringify(currentUser));
+      saveUserPersist(currentUser);
       const t = await sbLoadTour();
       if (t) {
         tourData = t;
@@ -1470,7 +1502,7 @@ async function doLogin() {
       setSupabaseConfig(data.supabase_url, data.supabase_key);
     }
     currentUser = { id: data.fahrer_id, name: data.fahrer, code: code };
-    localStorage.setItem('glm_user', JSON.stringify(currentUser));
+    saveUserPersist(currentUser);
 
     if (data.tour) {
       tourData = data.tour;
@@ -1591,7 +1623,7 @@ function doLogout() {
   if (!confirm('Wirklich ausloggen?')) return;
   currentUser = null;
   tourData = null;
-  localStorage.removeItem('glm_user');
+  clearUserPersist();
   localStorage.removeItem('glm_tour');
   document.getElementById('loginScreen').classList.remove('hidden');
   document.getElementById('loginCode').value = '';
