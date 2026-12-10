@@ -918,15 +918,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
       onfocus="setTimeout(()=>this.scrollIntoView({behavior:'smooth',block:'center'}),250)"
       onkeydown="if(event.key==='Enter')doLogin()">
 
-    <div id="loginSrvWrap" style="display:none;">
-      <label class="login-label">🌐 Server-Adresse (optional, nur für lokales WLAN)</label>
-      <input type="text" id="loginSrv" class="login-srv-inp" placeholder="http://192.168.178.36:8765"
-        value="" onfocus="setTimeout(()=>this.scrollIntoView({behavior:'smooth',block:'center'}),250)"
-        onkeydown="if(event.key==='Enter')doLogin()">
-    </div>
-    <div id="loginSrvToggle" style="text-align:right; margin:-2px 0 10px;">
-      <a href="#" onclick="var w=document.getElementById('loginSrvWrap');w.style.display=w.style.display==='none'?'block':'none';return false;" style="font-size:11px;color:var(--muted);text-decoration:none;">⚙ Lokale PC-IP (optional)</a>
-    </div>
+    <!-- Server-Verbindung läuft ausschließlich über Supabase -->
 
     <button class="login-qr-btn" id="loginBtn" onclick="doLogin()">🔓 Einloggen &amp; Tour laden</button>
     <div class="login-err" id="loginErr"></div>
@@ -958,11 +950,10 @@ svg.leaflet-image-layer.leaflet-interactive path {
   <section id="view-stops" class="view active">
     <div id="stopsEmpty" class="card" style="text-align:center; padding:28px 16px;">
       <div style="font-size:38px;">📋</div>
-      <h3 style="margin:8px 0 4px;">Keine Tour aktiv</h3>
-      <p style="font-size:13px; color:var(--muted); margin-bottom:14px;">
-        Deine Tour wird nach dem Login automatisch geladen.<br>Oder scanne den QR-Code vom PC-Programm.
+      <h3 style="margin:8px 0 4px;">Aktuell keine offene Tour für dich</h3>
+      <p style="font-size:13px; color:var(--muted); margin-bottom:0;">
+        Sobald dir in der Zentrale eine Tour zugewiesen wird, erscheint sie hier automatisch.
       </p>
-      <button class="btn btn-primary" onclick="openQrModal()">📷 QR-Code scannen</button>
     </div>
 
     <div id="stopsMapCard" class="card stops-preview-card" style="display:none;">
@@ -1094,11 +1085,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
       </div>
     </div>
 
-    <div class="card">
-      <strong style="font-size:14px;">🔗 Server-Verbindung</strong>
-      <p style="font-size:11px; color:var(--muted); margin:4px 0 8px;">Wird automatisch aus Login oder QR-Code übernommen. Synchronisation läuft automatisch.</p>
-      <input type="text" id="srvInput" class="inp" placeholder="http://192.168.x.x:8765" onchange="saveServerUrl(this.value)">
-    </div>
+    <!-- Server-Verbindung über Supabase aktiv -->
 
     <div class="card">
       <strong style="font-size:14px;">📲 App-Update (ohne Datenverlust)</strong>
@@ -1384,7 +1371,8 @@ let _updateCheckedThisSession = false;
     localStorage.setItem('glm_user', JSON.stringify(currentUser));
   }
   const savedSrv = serverUrl || localServerUrl || '';
-  if (savedSrv) document.getElementById('loginSrv').value = savedSrv;
+  const loginSrvEl = document.getElementById('loginSrv');
+  if (savedSrv && loginSrvEl) loginSrvEl.value = savedSrv;
 
   const urlParams = new URLSearchParams(window.location.search);
   const hashMatch = (window.location.hash || '').match(/code=([^&]+)/i);
@@ -1420,7 +1408,8 @@ let _updateCheckedThisSession = false;
 // ── LOGIN ──
 async function doLogin() {
   const code = (document.getElementById('loginCode').value || '').replace(/\s+/g, '').trim();
-  const srv  = (document.getElementById('loginSrv').value || '').trim().replace(/\/$/, '');
+  const loginSrvEl2 = document.getElementById('loginSrv');
+  const srv  = ((loginSrvEl2 && loginSrvEl2.value) || '').trim().replace(/\/$/, '');
   const btn  = document.getElementById('loginBtn');
   const err  = document.getElementById('loginErr');
   err.textContent = '';
@@ -1633,8 +1622,10 @@ function doLogout() {
 function showApp() {
   document.getElementById('loginScreen').classList.add('hidden');
   if (serverUrl) {
-    document.getElementById('srvInput').value = serverUrl;
-    document.getElementById('loginSrv').value = serverUrl;
+    const srvEl = document.getElementById('srvInput');
+    const loginSrvEl = document.getElementById('loginSrv');
+    if (srvEl) srvEl.value = serverUrl;
+    if (loginSrvEl) loginSrvEl.value = serverUrl;
   }
 }
 
@@ -1847,14 +1838,7 @@ function openMapsChooser(idx) {
   const s = tourData && tourData.stopps ? tourData.stopps[idx] : null;
   if (!s) return;
   _mapsTargetStop = s;
-  const hasCoords = (s.lat && s.lon && Number(s.lat) !== 0 && Number(s.lon) !== 0);
-  const coordTxt = hasCoords ? `${Number(s.lat).toFixed(6)}, ${Number(s.lon).toFixed(6)}` : 'Adresse (keine GPS-Koordinaten)';
-  const infoEl = document.getElementById('mapsTargetInfo');
-  if (infoEl) {
-    infoEl.innerHTML = `<strong>${esc(s.k || 'Stopp')}</strong><br>${esc(s.adr || '')}<br><span style="color:var(--blue);font-weight:700;">🎯 ${coordTxt}</span>`;
-  }
-  const m = document.getElementById('mapsModal');
-  if (m) m.classList.add('open');
+  launchSelectedMaps('google');
 }
 function closeMapsModal() {
   const m = document.getElementById('mapsModal');
@@ -3168,7 +3152,7 @@ async function queueOrSend(endpoint, data) {
     // Verbindungsfehler → direkt in Outbox, kein setOnline(false) hier (tryLoadTour prüft alle 5s)
   } else {
     const sb = document.getElementById('syncStatus');
-    if (sb) sb.textContent = '⚠ Keine Server-IP – bitte QR-Code scannen';
+    if (sb) sb.textContent = '⏳ Warte auf Cloud-Verbindung (Supabase)...';
   }
   if (endpoint === '/api/sync/stops') {
     outboxQueue = outboxQueue.filter(x => x.endpoint !== '/api/sync/stops');
