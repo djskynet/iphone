@@ -772,6 +772,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
   }
   .view { display: none; width: 100%; max-width: 100%; }
   .view.active { display: block; }
+  #view-chat.active { display: flex; flex-direction: column; height: calc(100dvh - 184px); max-height: calc(100vh - 184px); min-height: 240px; }
+  #view-chat > .card { flex: 1; display: flex; flex-direction: column; min-height: 0; margin-bottom: 0; }
 
   /* ── TOP ROUTE PREVIEW MAP ── */
   .stops-preview-card { padding: 8px 10px; margin-bottom: 8px; }
@@ -865,8 +867,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
   .btn-primary { background: var(--blue); color: #fff; width: 100%; justify-content: center; padding: 11px; font-size: 14px; }
 
   /* ── CHAT ── */
-  .chat-wrap { display: flex; flex-direction: column; height: calc(100vh - 185px); }
-  .chat-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; -webkit-overflow-scrolling: touch; }
+  .chat-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; height: auto; }
+  .chat-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; -webkit-overflow-scrolling: touch; }
   .chat-msg { max-width: 82%; padding: 9px 12px; border-radius: 14px; font-size: 13px; line-height: 1.35; }
   .chat-in { align-self: flex-start; background: #fff; border: 1px solid var(--border); border-bottom-left-radius: 4px; }
   .chat-out { align-self: flex-end; background: var(--blue); color: #fff; border-bottom-right-radius: 4px; }
@@ -1514,11 +1516,30 @@ async function doLogin() {
   btn.textContent = '🔓 Einloggen & Tour laden';
 }
 
+let _lastHeartbeatTs = 0;
+async function sendDriverHeartbeat(force = false) {
+  if (!hasSupabase() || !currentUser || !currentUser.id) return;
+  const now = Date.now();
+  if (!force && (now - _lastHeartbeatTs) < 20000) return;
+  _lastHeartbeatTs = now;
+  try {
+    await sbFetch('/rest/v1/app_config', {
+      method: 'POST',
+      headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify({
+        key: 'driver_online_' + currentUser.id,
+        value: JSON.stringify({ ts: new Date().toISOString(), name: currentUser.name || '' })
+      })
+    });
+  } catch (e) {}
+}
+
 async function tryLoadTourFromServer() {
   if ((!hasSupabase() && !serverUrl && !localServerUrl) || !currentUser) return;
   try {
     let newTour = undefined;
     if (hasSupabase()) {
+      sendDriverHeartbeat(false);
       newTour = await sbLoadTour();
       setOnline(true);
     } else if (currentUser && currentUser.code) {
@@ -1627,6 +1648,7 @@ function showApp() {
     if (srvEl) srvEl.value = serverUrl;
     if (loginSrvEl) loginSrvEl.value = serverUrl;
   }
+  setTimeout(() => sendDriverHeartbeat(true), 150);
 }
 
 // ── SAVE ──
@@ -1852,19 +1874,17 @@ function launchSelectedMaps(provider) {
   const hasCoords = (s.lat && s.lon && Number(s.lat) !== 0 && Number(s.lon) !== 0);
   const lat = hasCoords ? Number(s.lat).toFixed(6) : '';
   const lon = hasCoords ? Number(s.lon).toFixed(6) : '';
-  const qAddr = encodeURIComponent(s.adr || s.k || '');
+  const rawAddr = (s.adr || s.k || '').trim();
+  const qAddr = encodeURIComponent(rawAddr);
+  if (provider === 'google' && window.AndroidApp && typeof AndroidApp.openNavigation === 'function') {
+    AndroidApp.openNavigation(lat, lon, rawAddr);
+    return;
+  }
   const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   let url = '';
   if (provider === 'google') {
-    if (hasCoords) {
-      url = isIOS
-        ? `https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}&travelmode=driving`
-        : `google.navigation:q=${lat},${lon}&mode=d`;
-    } else {
-      url = isIOS
-        ? `https://www.google.com/maps/dir/?api=1&destination=${qAddr}&travelmode=driving`
-        : `google.navigation:q=${qAddr}&mode=d`;
-    }
+    const dest = hasCoords ? `${lat},${lon}` : rawAddr;
+    url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}&travelmode=driving`;
   } else if (provider === 'apple') {
     url = hasCoords
       ? `https://maps.apple.com/?daddr=${lat},${lon}&dirflg=d`
@@ -2575,7 +2595,7 @@ function renderMap() {
           iconSize: [28, 28], iconAnchor: [14, 14]
         });
         const m = L.marker([s.lat, s.lon], { icon }).addTo(mobileMap);
-        m.bindPopup(`<b>Stopp ${i+1}: ${esc(s.k)}</b><br><small>${esc(s.adr)}</small><br><div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;"><a href="${gUrl}" target="_blank" style="display:inline-block;padding:5px 9px;background:#1D4ED8;color:#fff;border-radius:6px;text-decoration:none;font-weight:bold;font-size:11px;">🗺 Google Maps</a><button onclick="makeNextStop(${i});mobileMap.closePopup();" style="padding:5px 9px;background:#5B21B6;color:#fff;border:none;border-radius:6px;font-weight:bold;font-size:11px;cursor:pointer;">⬆ Als Nächstes</button></div>`);
+        m.bindPopup(`<b>Stopp ${i+1}: ${esc(s.k)}</b><br><small>${esc(s.adr)}</small><br><div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;"><button onclick="openMapsChooser(${i});mobileMap.closePopup();" style="padding:5px 9px;background:#1D4ED8;color:#fff;border:none;border-radius:6px;font-weight:bold;font-size:11px;cursor:pointer;">🗺 Google Maps</button><button onclick="makeNextStop(${i});mobileMap.closePopup();" style="padding:5px 9px;background:#5B21B6;color:#fff;border:none;border-radius:6px;font-weight:bold;font-size:11px;cursor:pointer;">⬆ Als Nächstes</button></div>`);
       }
     });
     if (pts.length > 1) {
